@@ -154,7 +154,7 @@ class DistilledPipeline:
         )
 
         torch.cuda.synchronize()
-        cleanup_memory()
+        #cleanup_memory()
 
         stage_2_sigmas = torch.Tensor(STAGE_2_DISTILLED_SIGMA_VALUES).to(self.device)
         stage_2_output_shape = VideoPixelShape(batch=1, frames=num_frames, width=width, height=height, fps=frame_rate)
@@ -184,7 +184,7 @@ class DistilledPipeline:
         torch.cuda.synchronize()
         del transformer
         del video_encoder
-        cleanup_memory()
+        #cleanup_memory()
 
         decoded_video = vae_decode_video(
             video_state.latent, self.model_ledger.video_decoder(), tiling_config, generator

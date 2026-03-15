@@ -135,6 +135,26 @@ def _load_system_prompt(prompt_name: str) -> str:
         return f.read()
 
 
+def _prepend_with_padding(
+    tensor: torch.Tensor,
+    padding_length: int,
+    value: int | float,
+) -> torch.Tensor:
+    """Prepend a padding tensor of the given value (left-padding)."""
+    return torch.cat(
+        [
+            torch.full(
+                (1, padding_length),
+                value,
+                dtype=tensor.dtype,
+                device=tensor.device,
+            ),
+            tensor,
+        ],
+        dim=1,
+    )
+
+
 def _cat_with_padding(
     tensor: torch.Tensor,
     padding_length: int,
@@ -160,16 +180,19 @@ def _pad_inputs_for_attention_alignment(
     pad_token_id: int = 0,
     alignment: int = 8,
 ) -> dict[str, torch.Tensor]:
-    """Pad sequence length to multiple of alignment for Flash Attention compatibility."""
+    """Pad sequence length to multiple of alignment for Flash Attention compatibility.
+    Uses left-padding so that the last real token remains at the rightmost position,
+    which is required for correct autoregressive generation.
+    """
     seq_len = model_inputs.input_ids.shape[1]
     padded_len = ((seq_len + alignment - 1) // alignment) * alignment
     padding_length = padded_len - seq_len
 
     if padding_length > 0:
-        model_inputs["input_ids"] = _cat_with_padding(model_inputs.input_ids, padding_length, pad_token_id)
-        model_inputs["attention_mask"] = _cat_with_padding(model_inputs.attention_mask, padding_length, 0)
+        model_inputs["input_ids"] = _prepend_with_padding(model_inputs.input_ids, padding_length, pad_token_id)
+        model_inputs["attention_mask"] = _prepend_with_padding(model_inputs.attention_mask, padding_length, 0)
         if "token_type_ids" in model_inputs and model_inputs["token_type_ids"] is not None:
-            model_inputs["token_type_ids"] = _cat_with_padding(model_inputs["token_type_ids"], padding_length, 0)
+            model_inputs["token_type_ids"] = _prepend_with_padding(model_inputs["token_type_ids"], padding_length, 0)
 
     return model_inputs
 

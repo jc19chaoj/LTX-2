@@ -122,7 +122,8 @@ EXCLUDED_LAYER_SUBSTRINGS = (
     "audio_caption_projection",
     "audio_proj_out",
     "transformer_blocks.0.",
-    *[f"transformer_blocks.{i}." for i in range(43, 48)],
+    "transformer_blocks.1.",
+    *[f"transformer_blocks.{i}." for i in range(46, 48)],
 )
 
 
