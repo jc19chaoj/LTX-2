@@ -1,0 +1,43 @@
+services:
+  nv-torch:
+    image: ltx2:latest
+    container_name: nv-torch
+    ipc: host
+    network_mode: host
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    volumes:
+      - ${HOME}/models:/models
+      - ${HOME}/agents/LTX-2:/workspace
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ltx-server:
+    image: ltx2:latest
+    container_name: ltx-server
+    ipc: host
+    network_mode: host
+    working_dir: /workspace
+    volumes:
+      - ${HOME}/models:/models
+      - ${HOME}/agents/LTX-2:/workspace
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: >
+      bash -c "pip install fastapi uvicorn &&
+      python -m ltx_pipelines.server
+      --distilled-checkpoint-path /models/LTX-2.3/ltx-2.3-22b-distilled.safetensors
+      --spatial-upsampler-path /models/LTX-2.3/ltx-2.3-spatial-upscaler-x2-1.0.safetensors
+      --gemma-root /models/gemma-3-12b-it-qat-q4_0-unquantized
+      --port 8000"

@@ -14,10 +14,12 @@ checkpoints/
 # IDE settings
 .idea/
 .vscode/
+.cursor/
 
 # Other files
 .DS_Store
 tmp
+logs/
 .wandb
 
 # Model checkpoints
