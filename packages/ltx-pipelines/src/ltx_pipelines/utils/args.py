@@ -520,6 +520,67 @@ def default_2_stage_arg_parser(params: PipelineParams = LTX_2_3_PARAMS) -> argpa
             "of the generated video in the latent space."
         ),
     )
+    add_distilled_optimization_args(parser)
+    return parser
+
+
+PERSIST_TIER_CHOICES = ("none", "transformer", "safe", "all")
+
+
+def add_distilled_optimization_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Plan §P0 / §P1a / §P1b / §Iteration-3 — wire optimization flags onto a distilled parser.
+
+    * ``--no-persist-transformer`` opts OUT of cross-stage transformer reuse.
+      Default is opt-in (``persist_transformer=True``) for the distilled
+      pipeline since both stages share one checkpoint.
+    * ``--persist-tier`` (iter-3) controls the breadth of the persistence
+      policy: ``none`` / ``transformer`` / ``safe`` / ``all``. Overrides
+      ``--persist-transformer`` when supplied explicitly.
+    * ``--no-tune-blas`` opts OUT of the bit-exact §P1a BLAS tuning.
+    * ``--tune-blas-bf16-reorder`` opts INTO the bf16-reorder-tolerant §P1b
+      tuning (default off; ship only after the LPIPS gate per the plan).
+    """
+    parser.add_argument(
+        "--persist-transformer",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Reuse the transformer between Stage-1 and Stage-2 (plan §P0). "
+            "Defaults to True for the distilled pipeline since both stages "
+            "share one checkpoint. Use --no-persist-transformer on memory-"
+            "constrained GPUs. Superseded by --persist-tier when supplied."
+        ),
+    )
+    parser.add_argument(
+        "--persist-tier",
+        choices=PERSIST_TIER_CHOICES,
+        default=None,
+        help=(
+            "Persistence breadth (plan §Iteration-3): 'none' rebuilds every "
+            "block per call (iter-0 baseline); 'transformer' caches the DiT "
+            "only (iter-2 default); 'safe' caches DiT + Gemma + upsampler + "
+            "video/audio decoders; 'all' additionally caches the image "
+            "conditioner. When unset, falls back to --persist-transformer."
+        ),
+    )
+    parser.add_argument(
+        "--tune-blas",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Apply bit-exact Blackwell BLAS tuning (plan §P1a): prefer "
+            "cuBLASLt and log the process-init env vars."
+        ),
+    )
+    parser.add_argument(
+        "--tune-blas-bf16-reorder",
+        action="store_true",
+        default=False,
+        help=(
+            "OPT-IN: enable bf16-reorder tolerant matmul (plan §P1b). "
+            "Numerics drift within max-abs ≤ 1e-3; ship only after LPIPS gate."
+        ),
+    )
     return parser
 
 
@@ -563,4 +624,5 @@ def default_2_stage_distilled_arg_parser(params: PipelineParams = LTX_2_3_PARAMS
             "of the generated video in the latent space."
         ),
     )
+    add_distilled_optimization_args(parser)
     return parser

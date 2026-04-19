@@ -1,5 +1,6 @@
+from __future__ import annotations
+
 import logging
-from collections.abc import Iterator
 
 import torch
 
@@ -18,15 +19,18 @@ from ltx_pipelines.utils.blocks import (
     AudioDecoder,
     DiffusionStage,
     ImageConditioner,
+    PersistTier,
     PromptEncoder,
     VideoDecoder,
     VideoUpsampler,
+    _VideoChunkIterator,
 )
 from ltx_pipelines.utils.constants import (
     DISTILLED_SIGMAS,
     STAGE_2_DISTILLED_SIGMAS,
     detect_params,
 )
+from ltx_pipelines.utils.cuda_tuning import apply_p1a_blas_tuning, apply_p1b_bf16_reorder
 from ltx_pipelines.utils.denoisers import SimpleDenoiser
 from ltx_pipelines.utils.helpers import (
     assert_resolution,
@@ -37,14 +41,49 @@ from ltx_pipelines.utils.media_io import encode_video
 from ltx_pipelines.utils.types import ModalitySpec
 
 
+def _tier_flags(tier: PersistTier) -> dict[str, bool]:
+    """Expand :class:`PersistTier` into per-block ``persist_between_calls`` flags.
+
+    Order in ``_RELEASE_ORDER`` matches reverse bf16 footprint so that
+    ``__exit__`` drops the largest models first.
+    """
+    transformer = tier in (PersistTier.TRANSFORMER, PersistTier.SAFE, PersistTier.ALL)
+    safe_group = tier in (PersistTier.SAFE, PersistTier.ALL)
+    all_group = tier is PersistTier.ALL
+    return {
+        "stage": transformer,
+        "prompt_encoder": safe_group,
+        "upsampler": safe_group,
+        "video_decoder": safe_group,
+        "audio_decoder": safe_group,
+        "image_conditioner": all_group,
+    }
+
+
+# Reverse bf16 footprint (largest → smallest) so GPU pressure drops fastest.
+_RELEASE_ORDER: tuple[str, ...] = (
+    "stage",
+    "prompt_encoder",
+    "upsampler",
+    "video_decoder",
+    "audio_decoder",
+    "image_conditioner",
+)
+
+
 class DistilledPipeline:
     """
     Two-stage distilled video generation pipeline.
     Stage 1 generates video at half of the target resolution, then Stage 2 upsamples
     by 2x and refines with additional denoising steps for higher quality output.
+
+    When used as a context manager (``with DistilledPipeline(...) as p:``), all
+    cached block models are released on exit in reverse bf16-footprint order
+    (see :data:`_RELEASE_ORDER`). ``persist_tier`` fans out to each block's
+    ``persist_between_calls`` kwarg — see :class:`ltx_pipelines.utils.blocks.PersistTier`.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         distilled_checkpoint_path: str,
         gemma_root: str,
@@ -54,14 +93,44 @@ class DistilledPipeline:
         quantization: QuantizationPolicy | None = None,
         registry: Registry | None = None,
         torch_compile: bool = False,
+        persist_between_stages: bool | None = None,
+        persist_tier: PersistTier = PersistTier.TRANSFORMER,
+        tune_blas: bool = True,
+        tune_blas_bf16_reorder: bool = False,
     ):
+        # Plan §P1a/§P1b — apply process-global BLAS tuning before any CUDA
+        # work. Must happen before the transformer is built, since
+        # `torch.backends.cuda.preferred_blas_library` is read on first matmul.
+        if tune_blas:
+            apply_p1a_blas_tuning()
+        if tune_blas_bf16_reorder:
+            apply_p1b_bf16_reorder()
+
+        # Back-compat: `persist_between_stages` is the iter-2 boolean. If set
+        # explicitly, it overrides `persist_tier` to `transformer` or `none`.
+        if persist_between_stages is not None:
+            persist_tier = PersistTier.TRANSFORMER if persist_between_stages else PersistTier.NONE
+        self.persist_tier = persist_tier
+        flags = _tier_flags(persist_tier)
+
         self.device = device or get_device()
         self.dtype = torch.bfloat16
 
         self.prompt_encoder = PromptEncoder(
-            distilled_checkpoint_path, gemma_root, self.dtype, self.device, registry=registry
+            distilled_checkpoint_path,
+            gemma_root,
+            self.dtype,
+            self.device,
+            registry=registry,
+            persist_between_calls=flags["prompt_encoder"],
         )
-        self.image_conditioner = ImageConditioner(distilled_checkpoint_path, self.dtype, self.device, registry=registry)
+        self.image_conditioner = ImageConditioner(
+            distilled_checkpoint_path,
+            self.dtype,
+            self.device,
+            registry=registry,
+            persist_between_calls=flags["image_conditioner"],
+        )
         self.stage = DiffusionStage(
             distilled_checkpoint_path,
             self.dtype,
@@ -70,12 +139,49 @@ class DistilledPipeline:
             quantization=quantization,
             registry=registry,
             torch_compile=torch_compile,
+            persist_between_calls=flags["stage"],
         )
         self.upsampler = VideoUpsampler(
-            distilled_checkpoint_path, spatial_upsampler_path, self.dtype, self.device, registry=registry
+            distilled_checkpoint_path,
+            spatial_upsampler_path,
+            self.dtype,
+            self.device,
+            registry=registry,
+            persist_between_calls=flags["upsampler"],
+            torch_compile=torch_compile,
         )
-        self.video_decoder = VideoDecoder(distilled_checkpoint_path, self.dtype, self.device, registry=registry)
-        self.audio_decoder = AudioDecoder(distilled_checkpoint_path, self.dtype, self.device, registry=registry)
+        self.video_decoder = VideoDecoder(
+            distilled_checkpoint_path,
+            self.dtype,
+            self.device,
+            registry=registry,
+            persist_between_calls=flags["video_decoder"],
+        )
+        self.audio_decoder = AudioDecoder(
+            distilled_checkpoint_path,
+            self.dtype,
+            self.device,
+            registry=registry,
+            persist_between_calls=flags["audio_decoder"],
+        )
+
+    def close(self) -> None:
+        """Release all cached block models in reverse bf16-footprint order."""
+        for attr in _RELEASE_ORDER:
+            block = getattr(self, attr, None)
+            if block is not None and hasattr(block, "close"):
+                try:
+                    block.close()
+                except Exception:  # best-effort cleanup
+                    logging.getLogger(__name__).warning(
+                        "DistilledPipeline: close() failed for %s", attr, exc_info=True
+                    )
+
+    def __enter__(self) -> DistilledPipeline:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
 
     def __call__(  # noqa: PLR0913
         self,
@@ -91,7 +197,7 @@ class DistilledPipeline:
         streaming_prefetch_count: int | None = None,
         stage_1_sigmas: torch.Tensor = DISTILLED_SIGMAS,
         stage_2_sigmas: torch.Tensor = STAGE_2_DISTILLED_SIGMAS,
-    ) -> tuple[Iterator[torch.Tensor], Audio]:
+    ) -> tuple[_VideoChunkIterator, Audio]:
         assert_resolution(height=height, width=width, is_two_stage=True)
 
         generator = torch.Generator(device=self.device).manual_seed(seed)
@@ -182,36 +288,49 @@ def main() -> None:
     params = detect_params(checkpoint_path)
     parser = default_2_stage_distilled_arg_parser(params=params)
     args = parser.parse_args()
-    pipeline = DistilledPipeline(
+    # Resolve persist policy: --persist-tier wins if supplied; else fall back
+    # to legacy --persist-transformer boolean.
+    persist_tier_arg = getattr(args, "persist_tier", None)
+    if persist_tier_arg is not None:
+        persist_tier = PersistTier(persist_tier_arg)
+        persist_between_stages = None
+    else:
+        persist_tier = PersistTier.TRANSFORMER
+        persist_between_stages = args.persist_transformer
+    with DistilledPipeline(
         distilled_checkpoint_path=args.distilled_checkpoint_path,
         spatial_upsampler_path=args.spatial_upsampler_path,
         gemma_root=args.gemma_root,
         loras=tuple(args.lora) if args.lora else (),
         quantization=args.quantization,
         torch_compile=args.compile,
-    )
-    tiling_config = TilingConfig.default()
-    video_chunks_number = get_video_chunks_number(args.num_frames, tiling_config)
-    video, audio = pipeline(
-        prompt=args.prompt,
-        seed=args.seed,
-        height=args.height,
-        width=args.width,
-        num_frames=args.num_frames,
-        frame_rate=args.frame_rate,
-        images=args.images,
-        tiling_config=tiling_config,
-        enhance_prompt=args.enhance_prompt,
-        streaming_prefetch_count=args.streaming_prefetch_count,
-    )
-
-    encode_video(
-        video=video,
-        fps=args.frame_rate,
-        audio=audio,
-        output_path=args.output_path,
-        video_chunks_number=video_chunks_number,
-    )
+        persist_between_stages=persist_between_stages,
+        persist_tier=persist_tier,
+        tune_blas=args.tune_blas,
+        tune_blas_bf16_reorder=args.tune_blas_bf16_reorder,
+    ) as pipeline:
+        tiling_config = TilingConfig.default()
+        video_chunks_number = get_video_chunks_number(args.num_frames, tiling_config)
+        video, audio = pipeline(
+            prompt=args.prompt,
+            seed=args.seed,
+            height=args.height,
+            width=args.width,
+            num_frames=args.num_frames,
+            frame_rate=args.frame_rate,
+            images=args.images,
+            tiling_config=tiling_config,
+            enhance_prompt=args.enhance_prompt,
+            streaming_prefetch_count=args.streaming_prefetch_count,
+        )
+        with video as video_chunks:
+            encode_video(
+                video=video_chunks,
+                fps=args.frame_rate,
+                audio=audio,
+                output_path=args.output_path,
+                video_chunks_number=video_chunks_number,
+            )
 
 
 if __name__ == "__main__":
