@@ -37,7 +37,8 @@ graph TD
     C --> C6["conditioning/ -- Latent conditioning types"];
 
     D --> D1["Pipelines -- TI2Vid, Distilled, IC-LoRA, A2Vid, etc."];
-    D --> D2["utils/ -- Denoisers, Media I/O, GPU model mgmt"];
+    D --> D2["utils/ -- Denoisers, Media I/O, GPU model mgmt, CUDA tuning"];
+    D --> D3["service/ -- FastAPI inference service"];
 
     E --> E1["Training -- Trainer, strategies, config"];
     E --> E2["Scripts -- train, process_dataset, inference, etc."];
@@ -56,7 +57,7 @@ graph TD
 | Package | Version | Description | Key Dependencies |
 |---------|---------|-------------|------------------|
 | [ltx-core](packages/ltx-core/) | 1.1.1 | Core model implementations (transformer, VAEs, vocoder, upscaler), diffusion components, text encoder, weight loader, quantization | torch~=2.7, transformers>=4.52, einops, safetensors, accelerate |
-| [ltx-pipelines](packages/ltx-pipelines/) | 1.1.1 | High-level inference pipelines (8 pipeline types) for text/image/audio-to-video generation | ltx-core, av, tqdm, pillow |
+| [ltx-pipelines](packages/ltx-pipelines/) | 1.1.1 | High-level inference pipelines (8 pipeline types) and FastAPI service for text/image/audio-to-video generation | ltx-core, av, tqdm, pillow, fastapi, uvicorn |
 | [ltx-trainer](packages/ltx-trainer/) | 1.1.1 | Training toolkit for LoRA, full fine-tuning, IC-LoRA, and audio-video training | ltx-core, accelerate, peft, wandb, pydantic, bitsandbytes |
 
 ## Running and Development
@@ -92,6 +93,16 @@ Download from [HuggingFace Lightricks/LTX-2.3](https://huggingface.co/Lightricks
 uv run python -c "from ltx_pipelines import TI2VidTwoStagesPipeline; ..."
 ```
 
+### Running the FastAPI Service
+
+```bash
+# Local dev (requires model paths via env/config)
+uv run uvicorn ltx_pipelines.service.app:app --host 0.0.0.0 --port 8080
+
+# Docker (GB10 / 128 GB unified memory)
+docker compose -f docker/service/docker-compose.yml up --build
+```
+
 ### Running Training
 
 ```bash
@@ -110,9 +121,10 @@ uv run pytest
 
 # Package-specific
 cd packages/ltx-trainer && uv run pytest
+cd packages/ltx-pipelines && uv run pytest
 ```
 
-Note: The project currently has limited test coverage. Tests exist primarily in ltx-trainer. ltx-core and ltx-pipelines do not have dedicated test suites.
+Note: ltx-trainer continues to hold the bulk of deterministic unit tests. ltx-pipelines now ships 13 tests under `packages/ltx-pipelines/tests/` covering the FastAPI service, block persistence (`PersistTier`), iter4/iter5 perf gates, compile cache reuse, and LPIPS sweeps. ltx-core still has no dedicated test suite.
 
 ## Coding Standards
 
@@ -140,7 +152,7 @@ Enabled: pycodestyle (E/W), pyflakes (F), isort (I), pep8-naming (N), flake8-ann
 - **Paths**: Use `pathlib.Path` for file operations.
 - **Inference**: Use `@torch.inference_mode()` (not `@torch.no_grad()`).
 - **Immutable dataclasses**: Core types (`Modality`, `LatentState`, etc.) are frozen dataclasses; use `dataclasses.replace()` to modify.
-- **Protocols**: Components follow protocol-based design (`SchedulerProtocol`, `GuiderProtocol`, `DiffusionStepProtocol`, `Patchifier`, `ModelConfigurator`).
+- **Protocols**: Components follow protocol-based design (`SchedulerProtocol`, `GuiderProtocol`, `DiffusionStepProtocol`, `Patchifier`, `ModelConfigurator`, `Noiser`, `HasPerChannelStatistics`).
 - **isort first-party**: `ltx_core`, `ltx_pipelines`, `ltx_trainer`.
 - **No print statements**: Use logger or `from ltx_trainer import logger`.
 - **Max function args**: 10 (pylint).
@@ -150,14 +162,16 @@ Enabled: pycodestyle (E/W), pyflakes (F), isort (I), pep8-naming (N), flake8-ann
 - Model paths must be local paths to `.safetensors` files (URLs not supported).
 - Text encoder path must point to a Gemma model directory.
 - Video frames must satisfy `frames % 8 == 1` (valid: 1, 9, 17, 25, ...).
-- Width and height must be divisible by 32.
+- Width and height must be divisible by 32 (FastAPI service enforces divisible by 64).
 - Video latent channels: 128. Audio latent channels: 8.
 - `Modality` is frozen; use `dataclasses.replace()` to update fields.
 - `sigma` is per-batch; `timesteps` is per-token (`sigma * denoise_mask`).
 - Version detection between LTX-2 and LTX-2.3 is fully automatic via checkpoint config.
-- Two-stage pipelines build models on call and free them on exit (no persistent GPU state).
+- Two-stage pipelines build models on call and free them on exit by default; persistent caching is available via `PersistTier` (NONE / TRANSFORMER / SAFE / ALL).
+- Upsampler path can use `PerChannelStatisticsOnly` to avoid loading the full ~11 GiB VAE conv weights when only channel statistics are required.
 
 ## Change Log (Changelog)
 
+- **2026-04-19T20:28:29Z** -- Incremental update covering commits `d3b07f9`, `24ab34f`, `2ca8f42`, `c8b7d7a`. Refreshed module-level CLAUDE.md for ltx-core (PerChannelStatisticsOnly helper, HasPerChannelStatistics Protocol, Noiser/GaussianNoiser, VideoPixelShape, LoraPathStrengthAndSDOps), ltx-pipelines (FastAPI service subsystem under `service/`, PersistTier + `_ModelCacheSlot` block persistence, CUDA/BLAS P1a/P1b tuning, Docker deployment, 13 new tests, profiling scripts), and ltx-trainer (added navigation breadcrumb, module structure Mermaid diagram, sigma_tracker/training_state docs, extended ltx-core cross-reference). Updated root module structure diagram to include `service/` subgraph. Refreshed `.claude/index.json` scan-coverage metadata (36.3% of 168 Python files, no major gaps).
 - **2026-04-14T22:11:05Z** -- Incremental update. Created module-level CLAUDE.md for ltx-core (comprehensive: transformer, VAEs, vocoder, components, text encoder, loader, quantization, conditioning). Verified existing ltx-pipelines and ltx-trainer CLAUDE.md files are up-to-date. Created .claude/index.json with scan coverage metadata.
 - **2026-04-14T21:21:46Z** -- Initial CLAUDE.md creation. Scanned all 3 packages, documented architecture, module index, development commands, and coding standards.
