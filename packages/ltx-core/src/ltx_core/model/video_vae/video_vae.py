@@ -141,6 +141,24 @@ def _make_encoder_block(
     return block, out_channels
 
 
+class PerChannelStatisticsOnly(nn.Module):
+    """Tiny stand-in for :class:`VideoEncoder` that holds only the per-channel statistics.
+
+    :func:`ltx_core.model.upsampler.model.upsample_video` only needs
+    ``video_encoder.per_channel_statistics.normalize`` / ``.un_normalize``. The rest of
+    ``VideoEncoder`` (conv weights, ~11 GiB) is dead load on the upsampler path.
+
+    This helper reuses the exact same ``per_channel_statistics`` sub-module so the state_dict
+    key layout matches ``VideoEncoder`` for the ``per_channel_statistics.*`` subset, enabling
+    ``VAE_PER_CHANNEL_STATS_ONLY_KEYS_FILTER`` to load the same buffers from the same
+    checkpoint without any mathematical drift.
+    """
+
+    def __init__(self, latent_channels: int = 128):
+        super().__init__()
+        self.per_channel_statistics = PerChannelStatistics(latent_channels=latent_channels)
+
+
 class VideoEncoder(nn.Module):
     _DEFAULT_NORM_NUM_GROUPS = 32
     """

@@ -1,7 +1,7 @@
 from ltx_core.loader.sd_ops import SDOps
 from ltx_core.model.model_protocol import ModelConfigurator
 from ltx_core.model.video_vae.enums import LogVarianceType, NormLayerType, PaddingModeType
-from ltx_core.model.video_vae.video_vae import VideoDecoder, VideoEncoder
+from ltx_core.model.video_vae.video_vae import PerChannelStatisticsOnly, VideoDecoder, VideoEncoder
 
 
 class VideoEncoderConfigurator(ModelConfigurator[VideoEncoder]):
@@ -75,5 +75,28 @@ VAE_ENCODER_COMFY_KEYS_FILTER = (
     .with_matching(prefix="vae.encoder.")
     .with_matching(prefix="vae.per_channel_statistics.")
     .with_replacement("vae.encoder.", "")
+    .with_replacement("vae.per_channel_statistics.", "per_channel_statistics.")
+)
+
+
+class PerChannelStatisticsOnlyConfigurator(ModelConfigurator[PerChannelStatisticsOnly]):
+    """Configurator for :class:`PerChannelStatisticsOnly`.
+
+    Mirrors :class:`VideoEncoderConfigurator` but produces the tiny helper module that
+    holds only the per-channel statistics buffers. Used by ``VideoUpsampler`` to avoid
+    loading the full ~11 GiB ``VideoEncoder`` conv weights when ``upsample_video`` only
+    needs ``per_channel_statistics.normalize`` / ``.un_normalize``.
+    """
+
+    @classmethod
+    def from_config(cls: type[PerChannelStatisticsOnly], config: dict) -> PerChannelStatisticsOnly:
+        config = config.get("vae", {})
+        latent_channels = config.get("latent_channels", 128)
+        return PerChannelStatisticsOnly(latent_channels=latent_channels)
+
+
+VAE_PER_CHANNEL_STATS_ONLY_KEYS_FILTER = (
+    SDOps("VAE_PER_CHANNEL_STATS_ONLY_KEYS_FILTER")
+    .with_matching(prefix="vae.per_channel_statistics.")
     .with_replacement("vae.per_channel_statistics.", "per_channel_statistics.")
 )

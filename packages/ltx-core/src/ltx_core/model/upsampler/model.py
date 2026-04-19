@@ -2,9 +2,9 @@ import torch
 from einops import rearrange
 
 from ltx_core.model.upsampler.pixel_shuffle import PixelShuffleND
+from ltx_core.model.upsampler.protocols import HasPerChannelStatistics
 from ltx_core.model.upsampler.res_block import ResBlock
 from ltx_core.model.upsampler.spatial_rational_resampler import SpatialRationalResampler
-from ltx_core.model.video_vae import VideoEncoder
 
 
 class LatentUpsampler(torch.nn.Module):
@@ -125,13 +125,19 @@ class LatentUpsampler(torch.nn.Module):
         return x
 
 
-def upsample_video(latent: torch.Tensor, video_encoder: VideoEncoder, upsampler: "LatentUpsampler") -> torch.Tensor:
+def upsample_video(
+    latent: torch.Tensor,
+    video_encoder: HasPerChannelStatistics,
+    upsampler: "LatentUpsampler",
+) -> torch.Tensor:
     """
     Apply upsampling to the latent representation using the provided upsampler,
     with normalization and un-normalization based on the video encoder's per-channel statistics.
     Args:
         latent: Input latent tensor of shape [B, C, F, H, W].
-        video_encoder: VideoEncoder with per_channel_statistics for normalization.
+        video_encoder: Any module exposing ``per_channel_statistics`` (structurally typed via
+            :class:`HasPerChannelStatistics`). Accepts a full ``VideoEncoder`` or the lightweight
+            ``PerChannelStatisticsOnly`` helper — only the statistics buffers are used.
         upsampler: LatentUpsampler module to perform upsampling.
     Returns:
         torch.Tensor: Upsampled and re-normalized latent tensor.
