@@ -1,0 +1,45 @@
+# Bring the LTX-2 video generation service up with:
+#   docker compose -f docker/service/docker-compose.yml up -d
+#
+# Stop with:
+#   docker compose -f docker/service/docker-compose.yml down
+#
+# Host paths default to the current development machine; override via a local
+# ``.env`` file next to this compose file if needed.
+services:
+  ltx2-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ltx2-service:latest
+    container_name: ltx2-service
+    restart: unless-stopped
+    ipc: host
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      LTX_SERVICE_DISTILLED_CHECKPOINT_PATH: /models/LTX-2.3/ltx-2.3-22b-distilled.safetensors
+      LTX_SERVICE_SPATIAL_UPSAMPLER_PATH: /models/LTX-2.3/ltx-2.3-spatial-upscaler-x2-1.0.safetensors
+      LTX_SERVICE_GEMMA_ROOT: /models/gemma-3-12b-it-qat-q4_0-unquantized
+      LTX_SERVICE_OUTPUTS_DIR: /outputs
+      LTX_SERVICE_PERSIST_TIER: safe
+      LTX_SERVICE_QUEUE_DEPTH: 16
+      LTX_SERVICE_HOST: 0.0.0.0
+      LTX_SERVICE_PORT: 8000
+    ports:
+      - "${LTX_SERVICE_PORT:-8000}:8000"
+    healthcheck:
+      disable: true
+    volumes:
+      - ${LTX_MODELS_DIR:-/home/robin/models}:/models:ro
+      - ${LTX_OUTPUTS_DIR:-/home/robin/agents/LTX-2/.omc/artifacts/videos}:/outputs
+      - ${LTX_WORKSPACE_DIR:-/home/robin/agents/LTX-2}:/workspace:ro
+    stop_grace_period: 120s

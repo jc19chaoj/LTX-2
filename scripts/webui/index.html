@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LTX-2 Video Studio</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --panel: #161821;
+    --border: #262936;
+    --fg: #e8ebf2;
+    --muted: #8b90a2;
+    --accent: #7b5cff;
+    --accent-hover: #8a6fff;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --code-bg: #0a0b10;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Inter, sans-serif;
+    display: grid;
+    grid-template-columns: minmax(340px, 420px) 1fr;
+    min-height: 100vh;
+  }
+  aside {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 20px;
+    overflow-y: auto;
+  }
+  main {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; letter-spacing: .2px; }
+  h2 { font-size: 13px; margin: 18px 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 18px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  textarea, input, select {
+    width: 100%;
+    background: #0a0b10;
+    border: 1px solid var(--border);
+    color: var(--fg);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font: inherit;
+    outline: none;
+  }
+  textarea { min-height: 120px; resize: vertical; font-family: inherit; }
+  textarea:focus, input:focus { border-color: var(--accent); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .field { margin-bottom: 10px; }
+  .hint { color: var(--muted); font-size: 11px; margin-top: 3px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); }
+  .check input { width: auto; }
+  button {
+    width: 100%;
+    background: var(--accent);
+    color: white;
+    border: none;
+    padding: 10px;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .1s;
+  }
+  button:hover:not(:disabled) { background: var(--accent-hover); }
+  button:disabled { background: #3a3d4a; cursor: not-allowed; }
+  .duration {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+    margin-top: 4px;
+  }
+  .duration b { color: var(--fg); }
+
+  /* main panel */
+  .health {
+    display: flex;
+    gap: 14px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .health span b { color: var(--fg); }
+  .health span { color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: middle; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.bad { background: var(--err); }
+  .dot.warn { background: var(--warn); }
+
+  .jobs { display: flex; flex-direction: column; gap: 10px; }
+  .job {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .job-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .job-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); font-size: 11px; }
+  .status {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 20px;
+    text-transform: uppercase;
+    font-weight: 600;
+    letter-spacing: .5px;
+  }
+  .status.queued  { background: #2a2e3e; color: #b6bbd0; }
+  .status.running { background: #3d3414; color: var(--warn); }
+  .status.done    { background: #153a23; color: var(--ok); }
+  .status.error   { background: #3a1515; color: var(--err); }
+  .prompt { color: var(--fg); margin-bottom: 6px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .meta { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  video {
+    width: 100%;
+    margin-top: 10px;
+    border-radius: 6px;
+    background: black;
+  }
+  .job-actions { margin-top: 10px; display: flex; gap: 8px; }
+  .job-actions a {
+    display: inline-block;
+    padding: 6px 10px;
+    background: #2a2e3e;
+    color: var(--fg);
+    text-decoration: none;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  .job-actions a:hover { background: #363a4a; }
+  .error-msg {
+    color: var(--err);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    margin-top: 6px;
+    padding: 8px;
+    background: var(--code-bg);
+    border-radius: 4px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .empty { color: var(--muted); text-align: center; padding: 30px; }
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: var(--panel);
+    border: 1px solid var(--err);
+    color: var(--err);
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    opacity: 0;
+    transition: opacity .25s;
+    pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<aside>
+  <h1>LTX-2 Video Studio</h1>
+  <div class="sub">Distilled pipeline · 22B</div>
+
+  <form id="f">
+    <div class="field">
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" required placeholder="a cinematic aerial shot flying over a misty pine forest at sunrise..."></textarea>
+    </div>
+
+    <div class="row">
+      <div class="field">
+        <label for="width">Width</label>
+        <input type="number" id="width" value="512" min="64" max="4096" step="64" required>
+        <div class="hint">÷ 64</div>
+      </div>
+      <div class="field">
+        <label for="height">Height</label>
+        <input type="number" id="height" value="384" min="64" max="4096" step="64" required>
+        <div class="hint">÷ 64</div>
+      </div>
+    </div>
+
+    <div class="row-3">
+      <div class="field">
+        <label for="num_frames">Frames</label>
+        <input type="number" id="num_frames" value="121" min="1" max="2049" step="8" required>
+        <div class="hint">n % 8 = 1</div>
+      </div>
+      <div class="field">
+        <label for="frame_rate">FPS</label>
+        <input type="number" id="frame_rate" value="24" min="1" max="240" step="1" required>
+      </div>
+      <div class="field">
+        <label for="seed">Seed</label>
+        <input type="number" id="seed" value="42" required>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="check"><input type="checkbox" id="enhance_prompt"> Enhance prompt</label>
+    </div>
+
+    <div class="duration" id="duration"></div>
+
+    <button type="submit" id="submit">Generate</button>
+  </form>
+
+  <h2>Presets</h2>
+  <div id="presets"></div>
+</aside>
+
+<main>
+  <div class="health" id="health">
+    <span><span class="dot bad" id="dot"></span><b id="state-label">connecting…</b></span>
+    <span>queue: <b id="q">—</b> / <b id="qd">—</b></span>
+    <span>done: <b id="dn">—</b></span>
+    <span>failed: <b id="fl">—</b></span>
+    <span>active: <b id="active">—</b></span>
+  </div>
+
+  <h2 style="margin:0;">Jobs</h2>
+  <div class="jobs" id="jobs">
+    <div class="empty">No jobs yet. Submit one to get started.</div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const jobs = new Map();        // id -> state
+  const polling = new Map();     // id -> intervalId
+  const STORE_KEY = 'ltx2_jobs_v1';
+
+  // ---------- presets ----------
+  const presets = [
+    { label: '5s @ 512×384 (fast)',   w:512, h:384, nf:121, fps:24 },
+    { label: '10s @ 512×384',          w:512, h:384, nf:241, fps:24 },
+    { label: '20s @ 640×384',          w:640, h:384, nf:481, fps:24 },
+  ];
+  const pEl = $('presets');
+  presets.forEach(p => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = p.label;
+    b.style.cssText = 'margin-bottom:6px;background:#2a2e3e;color:#e8ebf2;';
+    b.onclick = () => {
+      $('width').value = p.w; $('height').value = p.h;
+      $('num_frames').value = p.nf; $('frame_rate').value = p.fps;
+      updateDuration();
+    };
+    pEl.appendChild(b);
+  });
+
+  // ---------- duration display ----------
+  function updateDuration() {
+    const nf = +$('num_frames').value, fps = +$('frame_rate').value;
+    if (!nf || !fps) { $('duration').textContent = ''; return; }
+    const secs = (nf / fps);
+    const ok = nf % 8 === 1;
+    $('duration').innerHTML = ok
+      ? `duration ≈ <b>${secs.toFixed(2)}s</b>`
+      : `<span style="color:var(--err)">num_frames must satisfy n % 8 == 1</span>`;
+  }
+  ['num_frames', 'frame_rate'].forEach(id => $(id).addEventListener('input', updateDuration));
+  updateDuration();
+
+  // ---------- toast ----------
+  let toastT;
+  function toast(msg) {
+    clearTimeout(toastT);
+    const el = $('toast'); el.textContent = msg; el.classList.add('show');
+    toastT = setTimeout(() => el.classList.remove('show'), 4000);
+  }
+
+  // ---------- persistence ----------
+  function loadStored() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      arr.forEach(s => jobs.set(s.job_id, s));
+    } catch (_) {}
+  }
+  function saveStored() {
+    const arr = [...jobs.values()].slice(-20);
+    localStorage.setItem(STORE_KEY, JSON.stringify(arr));
+  }
+
+  // ---------- rendering ----------
+  function render() {
+    const host = $('jobs');
+    if (jobs.size === 0) {
+      host.innerHTML = '<div class="empty">No jobs yet. Submit one to get started.</div>';
+      return;
+    }
+    const list = [...jobs.values()].sort((a, b) =>
+      (b.submitted_at || '').localeCompare(a.submitted_at || ''));
+    host.innerHTML = '';
+    for (const s of list) host.appendChild(renderJob(s));
+  }
+  function fmtTimings(t) {
+    if (!t || !Object.keys(t).length) return '';
+    return Object.entries(t).map(([k, v]) => `${k}=${(+v).toFixed(1)}s`).join(' · ');
+  }
+  function renderJob(s) {
+    const req = s.request || {};
+    const el = document.createElement('div');
+    el.className = 'job';
+    el.innerHTML = `
+      <div class="job-head">
+        <span class="status ${s.status}">${s.status}</span>
+        <span class="job-id">${s.job_id}</span>
+      </div>
+      <div class="prompt">${escapeHtml(req.prompt || '')}</div>
+      <div class="meta">
+        ${req.width}×${req.height} · ${req.num_frames}f @ ${req.frame_rate}fps
+        · seed=${req.seed}
+        ${s.phase_timings_s ? ' · ' + fmtTimings(s.phase_timings_s) : ''}
+      </div>
+      ${s.error ? `<div class="error-msg">${escapeHtml(s.error)}</div>` : ''}
+      ${s.status === 'done' ? `
+        <video controls preload="metadata" src="/api/jobs/${s.job_id}/video"></video>
+        <div class="job-actions">
+          <a href="/api/jobs/${s.job_id}/video" download="${s.job_id}.mp4">Download</a>
+          <a href="/api/jobs/${s.job_id}" target="_blank">Raw JSON</a>
+        </div>
+      ` : ''}
+    `;
+    return el;
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c =>
+      ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  }
+
+  // ---------- polling ----------
+  function startPolling(id) {
+    if (polling.has(id)) return;
+    const tick = async () => {
+      try {
+        const r = await fetch(`/api/jobs/${id}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const s = await r.json();
+        jobs.set(id, s);
+        saveStored();
+        render();
+        if (s.status === 'done' || s.status === 'error') {
+          clearInterval(polling.get(id));
+          polling.delete(id);
+        }
+      } catch (e) {
+        console.warn('poll err', id, e);
+      }
+    };
+    tick();
+    polling.set(id, setInterval(tick, 2500));
+  }
+
+  // ---------- health ----------
+  async function refreshHealth() {
+    try {
+      const r = await fetch('/api/healthz');
+      const h = await r.json();
+      const ready = h.pipeline_ready;
+      $('dot').className = 'dot ' + (ready ? 'ok' : 'warn');
+      $('state-label').textContent = ready ? 'pipeline ready' : 'warming up…';
+      $('q').textContent = h.queue_size;
+      $('qd').textContent = h.queue_depth;
+      $('dn').textContent = h.jobs_completed;
+      $('fl').textContent = h.jobs_failed;
+      $('active').textContent = h.active_job_id ? h.active_job_id.slice(0, 8) : '—';
+    } catch (e) {
+      $('dot').className = 'dot bad';
+      $('state-label').textContent = 'backend unreachable';
+    }
+  }
+
+  // ---------- submit ----------
+  $('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      prompt: $('prompt').value.trim(),
+      width: +$('width').value,
+      height: +$('height').value,
+      num_frames: +$('num_frames').value,
+      frame_rate: +$('frame_rate').value,
+      seed: +$('seed').value,
+      enhance_prompt: $('enhance_prompt').checked,
+    };
+    $('submit').disabled = true;
+    $('submit').textContent = 'Submitting…';
+    try {
+      const r = await fetch('/api/jobs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const txt = await r.text();
+      if (!r.ok) {
+        toast(`Error ${r.status}: ${txt}`);
+        return;
+      }
+      const resp = JSON.parse(txt);
+      const seed = {
+        job_id: resp.job_id,
+        status: resp.status,
+        request: body,
+        submitted_at: new Date().toISOString(),
+        phase_timings_s: {},
+      };
+      jobs.set(resp.job_id, seed);
+      saveStored();
+      render();
+      startPolling(resp.job_id);
+    } catch (err) {
+      toast(String(err));
+    } finally {
+      $('submit').disabled = false;
+      $('submit').textContent = 'Generate';
+    }
+  });
+
+  // ---------- boot ----------
+  loadStored();
+  render();
+  for (const s of jobs.values()) {
+    if (s.status === 'queued' || s.status === 'running') startPolling(s.job_id);
+  }
+  refreshHealth();
+  setInterval(refreshHealth, 4000);
+})();
+</script>
+</body>
+</html>
